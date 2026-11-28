@@ -84,6 +84,14 @@
       },
       extraer: (url) => invocar({ url }),
       guardarImagen: (imagenUrl, referer) => invocar({ accion: "guardar-imagen", imagenUrl, referer }),
+      async subirImagen(blob) {
+        const d = new Date();
+        const ruta = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}/${crypto.randomUUID()}.jpg`;
+        const { error } = await sb.storage.from("regalos").upload(ruta, blob, { contentType: blob.type || "image/jpeg", cacheControl: "31536000", upsert: false });
+        if (error) throw new Error(error.message);
+        return { imagenUrl: sb.storage.from("regalos").getPublicUrl(ruta).data.publicUrl, imagenPath: ruta };
+      },
+      async borrarImagen(ruta) { if (ruta) await sb.storage.from("regalos").remove([ruta]).catch(() => {}); },
       suscribir(cb) {
         sb.channel("regalos-cambios")
           .on("postgres_changes", { event: "*", schema: "public", table: "regalos" }, cb)
@@ -139,9 +147,47 @@
         };
       },
       guardarImagen: async (imagenUrl) => ({ imagenUrl, imagenPath: null }),
+      subirImagen: (blob) => new Promise((ok) => { const r = new FileReader(); r.onload = () => ok({ imagenUrl: r.result, imagenPath: null }); r.readAsDataURL(blob); }),
+      borrarImagen: async () => {},
       suscribir: () => {},
     };
   }
+
+  // -------------------------------------------------------------------
+  //  Imágenes subidas o pegadas: se reducen a 1400 px y se pasan a JPEG
+  // -------------------------------------------------------------------
+  async function prepararImagen(archivo) {
+    if (!archivo || !/^image\//.test(archivo.type)) throw new Error("Eso no es una imagen.");
+    const url = URL.createObjectURL(archivo);
+    try {
+      const img = await new Promise((ok, mal) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => mal(new Error("No se ha podido leer la imagen.")); i.src = url; });
+      const max = 1400;
+      const k = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+      const c = document.createElement("canvas");
+      c.width = Math.round(img.naturalWidth * k);
+      c.height = Math.round(img.naturalHeight * k);
+      const ctx = c.getContext("2d");
+      ctx.fillStyle = "#fff";
+      ctx.fillRect(0, 0, c.width, c.height);
+      ctx.drawImage(img, 0, 0, c.width, c.height);
+      return await new Promise((ok, mal) => c.toBlob((b) => (b ? ok(b) : mal(new Error("No se ha podido procesar la imagen."))), "image/jpeg", 0.86));
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  async function leerPortapapeles() {
+    if (!navigator.clipboard?.read) throw new Error("Tu navegador no deja pegar con este botón. Usa «Subir foto o captura» o Ctrl+V.");
+    let elementos;
+    try { elementos = await navigator.clipboard.read(); }
+    catch { throw new Error("No se ha podido acceder al portapapeles. Copia la imagen y vuelve a intentarlo."); }
+    for (const el of elementos) {
+      const tipo = el.types.find((t) => t.startsWith("image/"));
+      if (tipo) return new File([await el.getType(tipo)], "pegada", { type: tipo });
+    }
+    throw new Error("No hay ninguna imagen copiada.");
+  }
+  const imagenDePegado = (e) => [...(e.clipboardData?.files || [])].find((f) => f.type.startsWith("image/"));
 
   // -------------------------------------------------------------------
   //  Estado
@@ -201,7 +247,7 @@
       fondo.onclick = (e) => { if (e.target === fondo) cerrar(null); };
       document.addEventListener("keydown", tecla);
       fondo.hidden = false;
-      const primero = $("#modal-cuerpo input");
+      const primero = $("#modal-cuerpo input:not([type=file])");
       (primero || cont.lastElementChild)?.focus();
     });
   }
@@ -549,9 +595,18 @@
 
   async function editar(item) {
     const opciones = PERSONAS.map((p) => `<option value="${p.id}" ${p.id === item.persona ? "selected" : ""}>${p.nombre}</option>`).join("");
-    await modal({
+    let fotoNueva = null;
+    const miniatura = (src) => (src ? `<img src="${esc(src)}" alt="" referrerpolicy="no-referrer">` : icono("foto"));
+    const promesa = modal({
       titulo: "Editar regalo",
       cuerpo: `
+        <div class="editar-foto">
+          <span class="miniatura" id="e-miniatura">${miniatura(item.imagen_url)}</span>
+          <div class="botones">
+            <label class="btn btn-secundario btn-sm" role="button" tabindex="0">${icono("foto")}Cambiar foto<input type="file" accept="image/*" id="e-archivo" hidden></label>
+            <button type="button" class="btn btn-ghost btn-sm" id="e-pegar">${icono("pegar")}Pegar</button>
+          </div>
+        </div>
         <label class="campo"><span class="etiqueta">Nombre del producto</span><input id="e-titulo" type="text" maxlength="200" value="${esc(item.titulo)}"><span class="ayuda"></span></label>
         <div class="fila-2">
           <label class="campo campo-euro"><span class="etiqueta">Precio</span><input id="e-precio" type="text" inputmode="decimal" value="${esc(precioParaCampo(item.precio))}"><span class="sufijo">€</span></label>
@@ -571,24 +626,44 @@
             if (Number.isNaN(precio)) { toast("El precio no es válido."); return false; }
             const persona = $("#e-persona").value;
             const cambios = { titulo, precio, tienda: $("#e-tienda").value.trim() || null, notas: $("#e-notas").value.trim() || null, persona };
+            const rutaAnterior = item.imagen_path;
+            if (fotoNueva) {
+              const r = await api.subirImagen(fotoNueva);
+              cambios.imagen_url = r.imagenUrl;
+              cambios.imagen_path = r.imagenPath;
+            }
             if (persona !== item.persona) {
               cambios.orden = Math.max(0, ...itemsDe(persona).map((i) => i.orden)) + 1;
               cambios.reservado_por = null;
             }
             Object.assign(item, await api.actualizar(item.id, cambios));
+            if (fotoNueva && rutaAnterior) api.borrarImagen(rutaAnterior);
             render();
             toast("Cambios guardados.");
           },
         },
       ],
     });
+    const ponerFoto = async (archivo) => {
+      try {
+        fotoNueva = await prepararImagen(archivo);
+        const u = URL.createObjectURL(fotoNueva);
+        $("#e-miniatura").innerHTML = miniatura(u);
+      } catch (err) { toast(err.message, 4000); }
+    };
+    $("#e-archivo").addEventListener("change", (e) => { const f = e.target.files?.[0]; if (f) ponerFoto(f); });
+    $("#e-pegar").addEventListener("click", async () => { try { ponerFoto(await leerPortapapeles()); } catch (err) { toast(err.message, 4500); } });
+    const alPegar = (e) => { const f = imagenDePegado(e); if (f) { e.preventDefault(); ponerFoto(f); } };
+    document.addEventListener("paste", alPegar);
+    await promesa;
+    document.removeEventListener("paste", alPegar);
   }
 
   // -------------------------------------------------------------------
   //  Añadir regalo
   // -------------------------------------------------------------------
   let pasoActual = 1;
-  const nuevo = { persona: null, url: "", datos: null, imagenes: [], foto: null, manual: false };
+  const nuevo = { persona: null, url: "", datos: null, imagenes: [], foto: null, manual: false, fotoLocal: null, fotoBlob: null };
 
   function irAPaso(n) {
     pasoActual = n;
@@ -617,13 +692,14 @@
   });
 
   function reiniciarAnadir(persona) {
-    Object.assign(nuevo, { persona: persona || estado.persona, url: "", datos: null, imagenes: [], foto: null, manual: false });
+    if (nuevo.fotoLocal) URL.revokeObjectURL(nuevo.fotoLocal);
+    Object.assign(nuevo, { persona: persona || estado.persona, url: "", datos: null, imagenes: [], foto: null, manual: false, fotoLocal: null, fotoBlob: null });
     $("#url-producto").value = "";
     $("#url-foto-manual").value = "";
     ["f-titulo", "f-precio", "f-tienda", "f-notas", "f-url"].forEach((id) => ($("#" + id).value = ""));
     $$(".campo.error").forEach((c) => c.classList.remove("error"));
     $("#url-ayuda").textContent = "Copia el enlace desde la web o la app de la tienda y pégalo aquí.";
-    $(".otra-foto").open = false;
+    $(".enlace-foto").open = false;
     renderSelectorPersona();
     irAPaso(1);
   }
@@ -680,9 +756,12 @@
       $("#fotos-texto").textContent = nuevo.manual
         ? "Pega el enlace de una foto o continúa sin foto."
         : "No se ha encontrado ninguna foto en la página. Puedes pegar el enlace de una o continuar sin foto.";
-      $(".otra-foto").open = true;
+      $(".enlace-foto").open = true;
     } else {
-      $("#fotos-texto").textContent = `Se han encontrado ${imgs.length} ${imgs.length === 1 ? "foto" : "fotos"}. Toca la que quieras guardar.`;
+      const deTienda = imgs.filter((u) => u !== nuevo.fotoLocal).length;
+      $("#fotos-texto").textContent = !deTienda
+        ? "Esta es la foto que has añadido."
+        : `${deTienda === 1 ? "Se ha encontrado 1 foto" : `Se han encontrado ${deTienda} fotos`}${nuevo.fotoLocal ? ", más la que has añadido" : ""}. Toca la que quieras guardar.`;
       cont.innerHTML = imgs.map((u, k) => `
         <button type="button" class="foto-opcion" role="radio" aria-checked="${u === nuevo.foto}" data-k="${k}" aria-label="Foto ${k + 1}">
           <img src="${esc(u)}" alt="" loading="lazy" referrerpolicy="no-referrer">
@@ -693,7 +772,7 @@
           img.closest(".foto-opcion").classList.add("rota");
           if ($$(".foto-opcion:not(.rota)", cont).length === 0) {
             $("#fotos-texto").textContent = "La tienda no deja previsualizar sus fotos aquí. Pega el enlace de una o continúa sin foto.";
-            $(".otra-foto").open = true;
+            $(".enlace-foto").open = true;
           }
         });
       });
@@ -715,6 +794,34 @@
     $$("#fotos .foto-opcion").forEach((x) => x.setAttribute("aria-checked", String(x === b)));
     actualizarBotonPaso3();
   });
+  async function usarArchivo(archivo) {
+    try {
+      const blob = await prepararImagen(archivo);
+      if (nuevo.fotoLocal) URL.revokeObjectURL(nuevo.fotoLocal);
+      nuevo.fotoBlob = blob;
+      nuevo.fotoLocal = URL.createObjectURL(blob);
+      nuevo.foto = nuevo.fotoLocal;
+      $(".enlace-foto").open = false;
+      renderFotos();
+      toast("Foto añadida y seleccionada.");
+    } catch (err) { toast(err.message, 4000); }
+  }
+  $("#input-archivo").addEventListener("change", (e) => { const f = e.target.files?.[0]; if (f) usarArchivo(f); e.target.value = ""; });
+  $(".otra-foto label.btn").addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("#input-archivo").click(); } });
+  $("#btn-pegar").addEventListener("click", async () => {
+    try { usarArchivo(await leerPortapapeles()); } catch (err) { toast(err.message, 4500); }
+  });
+  document.addEventListener("paste", (e) => {
+    if (!$("#modal").hidden || estado.vista !== "anadir" || pasoActual !== 2) return;
+    const f = imagenDePegado(e);
+    if (f) { e.preventDefault(); usarArchivo(f); }
+  });
+  // Arrastrar una imagen desde el ordenador al recuadro
+  const zona = $(".otra-foto");
+  ["dragenter", "dragover"].forEach((t) => zona.addEventListener(t, (e) => { e.preventDefault(); zona.classList.add("soltando"); }));
+  ["dragleave", "drop"].forEach((t) => zona.addEventListener(t, () => zona.classList.remove("soltando")));
+  zona.addEventListener("drop", (e) => { e.preventDefault(); const f = [...(e.dataTransfer?.files || [])].find((x) => x.type.startsWith("image/")); if (f) usarArchivo(f); });
+
   $("#btn-usar-foto").addEventListener("click", () => {
     const input = $("#url-foto-manual");
     const u = extraerUrl(input.value);
@@ -722,7 +829,7 @@
     input.closest(".campo").classList.remove("error");
     nuevo.foto = u;
     input.value = "";
-    $(".otra-foto").open = false;
+    $(".enlace-foto").open = false;
     renderFotos();
   });
   $("#btn-paso3").addEventListener("click", () => irAPaso(3));
@@ -755,7 +862,11 @@
     try {
       let imagen_url = null;
       let imagen_path = null;
-      if (nuevo.foto) {
+      if (nuevo.foto && nuevo.foto === nuevo.fotoLocal) {
+        const r = await api.subirImagen(nuevo.fotoBlob);
+        imagen_url = r.imagenUrl;
+        imagen_path = r.imagenPath;
+      } else if (nuevo.foto) {
         try {
           const r = await api.guardarImagen(nuevo.foto, url);
           imagen_url = r.imagenUrl;
