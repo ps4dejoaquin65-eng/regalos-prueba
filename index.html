@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Regalos en familia</title>
+  <meta name="theme-color" content="#7C3AED">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Regalos">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&family=Lexend:wght@500;600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <!-- Pantalla de acceso -->
+  <section id="pantalla-login" class="pantalla-centrada" hidden>
+    <div class="card card-elevada login-card">
+      <div class="logo-grande" aria-hidden="true"><svg><use href="#i-regalo"/></svg></div>
+      <h1>Regalos en familia</h1>
+      <p class="texto-secundario">Escribe la contraseña familiar para entrar. Solo hace falta la primera vez en cada móvil.</p>
+      <form id="form-login" novalidate>
+        <label class="campo">
+          <span class="etiqueta">Contraseña familiar</span>
+          <input id="login-pass" type="password" autocomplete="current-password" required>
+          <span class="ayuda" id="login-error"></span>
+        </label>
+        <button class="btn btn-primario btn-lg btn-bloque" type="submit">Entrar</button>
+      </form>
+    </div>
+  </section>
+
+  <!-- ¿Quién eres? -->
+  <section id="pantalla-quien" class="pantalla-centrada" hidden>
+    <div class="card card-elevada login-card">
+      <h1>¿Quién eres?</h1>
+      <p class="texto-secundario">Así la app sabe qué lista es la tuya y te oculta qué te van a regalar.</p>
+      <div class="quien-grid" id="quien-grid"></div>
+    </div>
+  </section>
+
+  <!-- Aplicación -->
+  <div id="app" hidden>
+    <header class="cabecera">
+      <div class="cabecera-titulo">
+        <span class="logo" aria-hidden="true"><svg><use href="#i-regalo"/></svg></span>
+        <span>Regalos en familia</span>
+      </div>
+      <nav class="nav-escritorio" aria-label="Secciones">
+        <button class="nav-btn activo" data-vista="listas"><svg><use href="#i-lista"/></svg>Listas</button>
+        <button class="nav-btn" data-vista="anadir"><svg><use href="#i-mas"/></svg>Añadir regalo</button>
+      </nav>
+      <button class="avatar-btn" id="btn-perfil" aria-haspopup="menu" aria-label="Cambiar de persona"></button>
+      <div class="menu" id="menu-perfil" role="menu" hidden>
+        <div class="menu-cabecera" id="menu-perfil-nombre"></div>
+        <button role="menuitem" data-accion="cambiar-persona">Cambiar de persona</button>
+        <button role="menuitem" data-accion="salir">Cerrar sesión</button>
+      </div>
+    </header>
+
+    <div id="banner-demo" class="banner banner-info" hidden>
+      Modo demostración: los datos son de ejemplo y solo se guardan en este navegador. Rellena <code>config.js</code> para conectar la base de datos.
+    </div>
+
+    <main>
+      <!-- LISTAS -->
+      <section id="vista-listas" class="vista">
+        <div class="personas-tabs" id="personas-tabs" role="tablist"></div>
+
+        <div class="barra-herramientas">
+          <label class="select-wrap">
+            <span class="sr">Ordenar</span>
+            <select id="orden">
+              <option value="orden">Mi orden</option>
+              <option value="precio-asc">Precio: de menor a mayor</option>
+              <option value="precio-desc">Precio: de mayor a menor</option>
+              <option value="recientes">Añadidos recientemente</option>
+            </select>
+          </label>
+          <button class="btn btn-secundario btn-md" id="btn-filtros" aria-expanded="false">
+            <svg><use href="#i-filtro"/></svg>Filtros<span class="contador" id="filtros-contador" hidden></span>
+          </button>
+        </div>
+
+        <div class="panel-filtros card" id="panel-filtros" hidden>
+          <div class="filtro-bloque">
+            <span class="etiqueta">Precio</span>
+            <div class="rango-precio">
+              <label class="campo campo-euro"><span class="sr">Mínimo</span><input id="precio-min" type="number" inputmode="decimal" min="0" step="0.01" placeholder="Mín."><span class="sufijo">€</span></label>
+              <span class="guion">a</span>
+              <label class="campo campo-euro"><span class="sr">Máximo</span><input id="precio-max" type="number" inputmode="decimal" min="0" step="0.01" placeholder="Máx."><span class="sufijo">€</span></label>
+            </div>
+          </div>
+          <div class="filtro-bloque">
+            <span class="etiqueta">Tienda</span>
+            <div class="chips" id="chips-tiendas"></div>
+          </div>
+          <button class="btn btn-ghost btn-sm" id="btn-limpiar-filtros">Quitar filtros</button>
+        </div>
+
+        <p class="resumen" id="resumen-lista"></p>
+        <p class="pista" id="pista-orden" hidden><svg><use href="#i-asa"/></svg>Mantén pulsada el asa de cada tarjeta y arrástrala para cambiar el orden.</p>
+        <div class="rejilla" id="rejilla"></div>
+      </section>
+
+      <!-- AÑADIR -->
+      <section id="vista-anadir" class="vista" hidden>
+        <div class="card card-elevada anadir-card">
+          <ol class="progreso" id="progreso">
+            <li class="activo"><span>1</span>Enlace</li>
+            <li><span>2</span>Foto</li>
+            <li><span>3</span>Datos</li>
+          </ol>
+
+          <!-- Paso 1 -->
+          <form id="paso-1" class="paso" novalidate>
+            <h2>¿Para quién es el regalo?</h2>
+            <div class="selector-persona" id="selector-persona" role="radiogroup" aria-label="Persona"></div>
+            <label class="campo">
+              <span class="etiqueta">Enlace del producto</span>
+              <input id="url-producto" type="url" inputmode="url" placeholder="https://www.tienda.com/producto…" autocomplete="off" required>
+              <span class="ayuda" id="url-ayuda">Copia el enlace desde la web o la app de la tienda y pégalo aquí.</span>
+            </label>
+            <div class="acciones-paso">
+              <button class="btn btn-ghost btn-md" type="button" id="btn-manual">Rellenar a mano</button>
+              <button class="btn btn-primario btn-md" type="submit" id="btn-buscar">Buscar producto</button>
+            </div>
+          </form>
+
+          <!-- Paso 2 -->
+          <div id="paso-2" class="paso" hidden>
+            <h2>Elige la foto</h2>
+            <p class="texto-secundario" id="fotos-texto">Toca la foto que quieras guardar.</p>
+            <div class="fotos" id="fotos"></div>
+            <details class="otra-foto">
+              <summary>Usar otra foto (pegar su enlace)</summary>
+              <label class="campo">
+                <span class="sr">Enlace de la foto</span>
+                <input id="url-foto-manual" type="url" inputmode="url" placeholder="https://…jpg">
+                <span class="ayuda">En el móvil: mantén pulsada la foto en la tienda y elige «Copiar enlace de la imagen».</span>
+              </label>
+              <button class="btn btn-secundario btn-sm" type="button" id="btn-usar-foto">Usar esta foto</button>
+            </details>
+            <div class="acciones-paso">
+              <button class="btn btn-ghost btn-md" type="button" data-ir="1">Atrás</button>
+              <button class="btn btn-primario btn-md" type="button" id="btn-paso3" disabled>Continuar</button>
+            </div>
+          </div>
+
+          <!-- Paso 3 -->
+          <form id="paso-3" class="paso" hidden novalidate>
+            <h2>Revisa los datos</h2>
+            <div class="avisos" id="avisos"></div>
+            <div class="paso3-grid">
+              <div class="previa" id="previa-foto"></div>
+              <div class="campos">
+                <label class="campo">
+                  <span class="etiqueta">Nombre del producto</span>
+                  <input id="f-titulo" type="text" required maxlength="200">
+                  <span class="ayuda" data-error-de="f-titulo"></span>
+                </label>
+                <div class="fila-2">
+                  <label class="campo campo-euro">
+                    <span class="etiqueta">Precio</span>
+                    <input id="f-precio" type="text" inputmode="decimal" placeholder="0,00">
+                    <span class="sufijo">€</span>
+                  </label>
+                  <label class="campo">
+                    <span class="etiqueta">Tienda</span>
+                    <input id="f-tienda" type="text" maxlength="60">
+                  </label>
+                </div>
+                <label class="campo">
+                  <span class="etiqueta">Notas (talla, color…)</span>
+                  <input id="f-notas" type="text" maxlength="200" placeholder="Opcional">
+                </label>
+                <label class="campo" id="campo-url-manual" hidden>
+                  <span class="etiqueta">Enlace del producto</span>
+                  <input id="f-url" type="url" inputmode="url">
+                </label>
+                <p class="meta-para" id="meta-para"></p>
+              </div>
+            </div>
+            <div class="acciones-paso">
+              <button class="btn btn-ghost btn-md" type="button" data-ir="2">Atrás</button>
+              <button class="btn btn-primario btn-md" type="submit" id="btn-guardar">Guardar regalo</button>
+            </div>
+          </form>
+        </div>
+      </section>
+    </main>
+
+    <nav class="nav-movil" aria-label="Secciones">
+      <button class="nav-btn activo" data-vista="listas"><svg><use href="#i-lista"/></svg>Listas</button>
+      <button class="nav-btn" data-vista="anadir"><svg><use href="#i-mas"/></svg>Añadir</button>
+    </nav>
+  </div>
+
+  <!-- Modal genérico -->
+  <div class="modal-fondo" id="modal" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-titulo">
+      <h3 id="modal-titulo"></h3>
+      <div id="modal-cuerpo"></div>
+      <div class="modal-acciones" id="modal-acciones"></div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+  <!-- Iconos -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <symbol id="i-regalo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="8" width="18" height="4" rx="1"/><path d="M12 8v13M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7M7.5 8a2.5 2.5 0 0 1 0-5C10 3 12 8 12 8s2-5 4.5-5a2.5 2.5 0 0 1 0 5"/></symbol>
+      <symbol id="i-lista" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></symbol>
+      <symbol id="i-mas" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></symbol>
+      <symbol id="i-filtro" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M7 12h10M10 18h4"/></symbol>
+      <symbol id="i-asa" viewBox="0 0 24 24" fill="currentColor"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></symbol>
+      <symbol id="i-puntos" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></symbol>
+      <symbol id="i-externo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+      <symbol id="i-foto" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/></symbol>
+    </defs>
+  </svg>
+
+  <script src="config.js"></script>
+  <script src="vendor/supabase.js"></script>
+  <script src="vendor/Sortable.min.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
